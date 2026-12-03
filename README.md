@@ -511,7 +511,7 @@ The Platform API gets:
 | [Deployment](docs/runbooks/deployment.md) · [Rollback](docs/runbooks/rollback.md) | Engineers | Technical / Operations |
 | [Monitoring](docs/runbooks/monitoring.md) · [Troubleshooting](docs/runbooks/troubleshooting.md) | On-call | Operations |
 | [Disaster recovery](docs/runbooks/disaster-recovery.md) | On-call, leads | Operations / Platform |
-| [RC3 refactor report](docs/release/REFACTOR-REPORT-RC3.md) | Approvers | Technical |
+| [RC3 refactor report](RC3-REPORT.md) | Approvers | Technical |
 
 New architectural decisions must be recorded as ADRs in `docs/adr/` before implementation. See the [ADR template](docs/adr/ADR-001-irsa-over-node-roles.md) for the format.
 

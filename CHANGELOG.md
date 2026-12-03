@@ -2,7 +2,7 @@
 
 ## RC3 — 2026-12-02 (proposed, not yet merged)
 
-Full detail: [docs/release/REFACTOR-REPORT-RC3.md](docs/release/REFACTOR-REPORT-RC3.md).
+Full detail: [RC3-REPORT.md](RC3-REPORT.md).
 
 ### Breaking / operational
 - Default region is now `us-east-1` (`CDK_REGION` overrides). Read ADR-005 before deploying prod.

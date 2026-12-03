@@ -1,8 +1,8 @@
 # RC3 Refactor Report — AWS / us-east-1 Best-Practice Alignment
 
 **Date:** 2026-12-02
-**Branch:** `claude/busy-franklin-2zro8x`
-**Status:** **Uncommitted. Awaiting human approval.**
+**Commit:** `447bac3` on `main` (also on `claude/busy-franklin-2zro8x`)
+**Status:** **Merged to `main` 2026-12-03.** Prod deployment still requires ADR-005 sign-off.
 **Prepared for:**
 - Platform Owner
 - Technical Owner
@@ -34,9 +34,9 @@ The IDP was refactored to current AWS CDK v2 and EKS practice, and to `us-east-1
    - Alarms for all critical paths, routed to one KMS-encrypted SNS topic per environment.
 5. **Governance.** Documentation now follows TOGAF, with an explicit RACI across Platform, Service, Technical, Operations and Security owners. There are new runbooks for deployment, rollback, DR, monitoring and troubleshooting, plus ADR-004 and ADR-005.
 
-**Decision needed:**
+**Still open:**
 
-- Approve promotion of this branch.
+- Retrospective CODEOWNERS review of the merged commit (it went to `main` without a PR).
 - **Before the first prod deploy, the Security Owner must sign off on ADR-005 (region / PIPEDA residency).**
 
 ## 2. Architecture findings (before → after)
@@ -58,7 +58,7 @@ The IDP was refactored to current AWS CDK v2 and EKS practice, and to `us-east-1
 | F13 | Cognito / ECR | No prod deletion protection; user-existence errors leaked | Low | Prod deletion protection; `preventUserExistenceErrors`; token revocation |
 | F14 | Region | Mixed `ca-central-1` defaults | Info | `us-east-1` default; `CDK_REGION` override (ADR-005) |
 
-**Open gaps** (detailed in [overview.md §7](../architecture/overview.md)):
+**Open gaps** (detailed in [overview.md §7](docs/architecture/overview.md)):
 
 | Gap | Description |
 |---|---|
@@ -147,7 +147,7 @@ The IDP was refactored to current AWS CDK v2 and EKS practice, and to `us-east-1
 | R-5 | `authenticationMode` change is one-way. | Low | Medium | Reviewed in ADR-004 | Technical |
 | R-6 | The new deployment alarm can roll back a healthy release during unrelated 5xx noise. | Low | Low | Threshold of 10 per 5 min over 2 periods; tune per monitoring runbook §7 | Operations |
 | R-7 | Agents default to an older Claude model ID (`claude-sonnet-4-6`). | — | Low | Set `IDP_AGENT_MODEL` to a current model after an eval run (see I-5) | Technical |
-| R-8 | Validation gaps: OPA and Checkov were not run here; there was no Docker build and no real AWS deploy. | — | Medium | `cdk-plan.yml` runs OPA and Checkov on the PR; first deploy goes to dev | Technical |
+| R-8 | Validation gaps: no Docker build and no real AWS deploy yet (OPA and Checkov now pass in CI). Merged straight to `main` without a PR, so CODEOWNERS review and `cdk-plan.yml` did not run first. | — | Medium | Retrospective CODEOWNERS review of `447bac3`; first real deploy goes to dev | Technical |
 
 ## 5. Recommended next improvements (prioritised)
 
@@ -180,7 +180,9 @@ The IDP was refactored to current AWS CDK v2 and EKS practice, and to `us-east-1
 | UNIT-CDK | Unit | `npx jest` | All pass | 40/40 (base 23) | **PASS** |
 | UNIT-API | Unit | `pytest` with coverage gate 80% | All pass, ≥ 80% | 106 passed (base 100), 99.81% | **PASS** |
 | STATIC | Lint | `tsc --noEmit`; `bash -n` on scripts; YAML parse of workflows | Clean | Clean | **PASS** |
-| OPA | Policy | `opa test` | 24/24 | **Not run.** The binary download was blocked in this sandbox. CI runs it. | N/A |
+| OPA | Policy | `opa test` (CI, Policy Check run 47015623400) | All pass | OPA Rego Tests job succeeded | **PASS** |
+| CI-SEC | Security | Checkov, Python security scan, secret scan (CI) | All pass | All three jobs succeeded | **PASS** |
+| CI-API | Unit | Platform API Tests (CI, Service Deploy run 47015622907) | Pass | Succeeded; build/deploy skipped (demo mode: AWS vars unset) | **PASS** |
 | E2E-AWS | Deployment | Real `cdk deploy`, Docker arm64 build, EKS | — | **Not exercised.** No AWS credentials; Docker daemon unavailable. | N/A |
 
 To reproduce:
@@ -197,17 +199,15 @@ cd platform && pip install -r api/requirements-dev.txt && python -m pytest
 pip install 'moto[server]==5.2.3' && scripts/local-smoke/run.sh
 ```
 
-## 7. Approval and promotion
+## 7. Promotion record
 
-Nothing has been committed, pushed or merged. `main` is untouched.
-
-Proposed sequence after approval:
-
-1. Commit to `claude/busy-franklin-2zro8x`.
-2. Open a PR. `cdk-plan.yml` runs OPA, Checkov and a diff.
-3. CODEOWNERS review.
-4. Merge, which deploys to dev, then UAT.
-5. Prod in a change window, after the ADR-005 sign-off.
+| Step | Status |
+|---|---|
+| Committed to `claude/busy-franklin-2zro8x` | Done (`447bac3`) |
+| Pushed to `main` (fast-forward from `f18eacd`), on explicit request from the repo owner | Done, 2026-12-03 |
+| CI on `main`: Policy Check, Service Deploy tests | Pass; CDK Deploy and AWS deploy jobs skipped (demo mode) |
+| Retrospective CODEOWNERS review | **Pending** |
+| ADR-005 Security sign-off before first prod deploy | **Pending** |
 
 | Role | Name | Decision | Date |
 |---|---|---|---|

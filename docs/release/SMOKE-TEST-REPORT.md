@@ -4,7 +4,7 @@
 **Branch:** `claude/busy-franklin-2zro8x` (uncommitted)
 **Region:** `us-east-1`
 
-Full expected-vs-actual table: [REFACTOR-REPORT-RC3.md §6](REFACTOR-REPORT-RC3.md#6-test-results--expected-vs-actual).
+Full expected-vs-actual table: [RC3-REPORT.md §6](../../RC3-REPORT.md#6-test-results--expected-vs-actual).
 
 | Area | Check | Result |
 |------|-------|--------|
