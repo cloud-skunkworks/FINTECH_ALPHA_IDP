@@ -499,7 +499,7 @@ The Platform API gets:
 | [ADR-002](docs/adr/ADR-002-aws-cdk-infrastructure.md) | AWS CDK (TypeScript) for all IaC | Accepted |
 | [ADR-003](docs/adr/ADR-003-oidc-github-actions.md) | OIDC federated identity for GitHub Actions | Accepted |
 | [ADR-004](docs/adr/ADR-004-eks-access-al2023-pod-identity.md) | EKS access entries, AL2023 nodes, Pod Identity, eks-v2 path | Proposed |
-| [ADR-005](docs/adr/ADR-005-primary-region-us-east-1.md) | Primary region us-east-1, ca-central-1 recovery | Proposed — needs Security sign-off |
+| [ADR-005](docs/adr/ADR-005-primary-region-us-east-1.md) | Primary region us-east-1, ca-central-1 recovery | Accepted |
 
 ## Documentation Index
 

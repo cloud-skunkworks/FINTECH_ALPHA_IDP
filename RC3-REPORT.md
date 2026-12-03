@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-02
 **Commit:** `447bac3` on `main` (also on `claude/busy-franklin-2zro8x`)
-**Status:** **Merged to `main` 2026-12-03.** Prod deployment still requires ADR-005 sign-off.
+**Status:** **Merged to `main` 2026-12-03.** ADR-005 signed off 2026-12-03.
 **Prepared for:**
 - Platform Owner
 - Technical Owner
@@ -36,7 +36,7 @@ The IDP was refactored to current AWS CDK v2 and EKS practice, and to `us-east-1
 
 **Still open:**
 
-- **Before the first prod deploy, the Security Owner must sign off on ADR-005 (region / PIPEDA residency).**
+- ADR-005 (region / PIPEDA residency): **signed off 2026-12-03.** Before the first prod deploy, still confirm where existing environments live (R-1).
 
 ## 2. Architecture findings (before → after)
 
@@ -139,8 +139,8 @@ The IDP was refactored to current AWS CDK v2 and EKS practice, and to `us-east-1
 
 | ID | Risk | Likelihood | Impact | Mitigation | Owner |
 |---|---|---|---|---|---|
-| R-1 | **Region default change.** A prod deploy run under the new default creates a *new* stack set in `us-east-1` rather than updating `ca-central-1`, and the data does not move with it. | Medium | High | Confirm where existing environments live before the first run. Pin with `CDK_REGION`. ADR-005 sign-off. | Technical + Security |
-| R-2 | **PIPEDA residency.** Canadian personal information processed in `us-east-1`. | Medium | High | Security / Compliance sign-off, or keep prod in `ca-central-1` | Security |
+| R-1 | **Region default change.** A prod deploy run under the new default creates a *new* stack set in `us-east-1` rather than updating `ca-central-1`, and the data does not move with it. | Medium | High | Confirm where existing environments live before the first run. Pin with `CDK_REGION`. (ADR-005 signed off.) | Technical + Security |
+| R-2 | **PIPEDA residency.** Canadian personal information processed in `us-east-1`. | Medium | High | **Accepted.** ADR-005 signed off 2026-12-03 | Security |
 | R-3 | DR prerequisites (ECR replication, Aurora snapshot copy, Secrets replicas) are not automated, so the realistic regional RTO is ≥ 24 h. | High | Medium | DR runbook §5 backlog | Operations |
 | R-4 | AL2023 node rotation disrupts workloads that lack PodDisruptionBudgets or have only 1 replica. | Medium | Medium | Change window; check PDBs (deployment runbook §6) | Operations + Service |
 | R-5 | `authenticationMode` change is one-way. | Low | Medium | Reviewed in ADR-004 | Technical |
@@ -206,11 +206,11 @@ pip install 'moto[server]==5.2.3' && scripts/local-smoke/run.sh
 | Pushed to `main` (fast-forward from `f18eacd`), on explicit request from the repo owner | Done, 2026-12-03 |
 | CI on `main`: Policy Check, Service Deploy tests | Pass; CDK Deploy and AWS deploy jobs skipped (demo mode) |
 | Repository owner approval of all RC3 changes (`447bac3`, `d8f8f97`) | **Granted, 2026-12-03** |
-| ADR-005 Security sign-off before first prod deploy | **Pending** |
+| ADR-005 Security sign-off before first prod deploy | **Granted, 2026-12-03** |
 
 | Role | Name | Decision | Date |
 |---|---|---|---|
 | Platform Owner | | | |
 | Technical Owner | | | |
-| Security Owner (ADR-005) | | | |
+| Security Owner (ADR-005) | ADR-005 signer (repository owner) | Approved | 2026-12-03 |
 | Operations Owner | | | |

@@ -141,7 +141,7 @@ VPC endpoints: S3, DynamoDB (gateway) · ECR api/dkr, STS, EKS Auth, KMS, Secret
 
 ## 7. Approved regions
 
-- `us-east-1` — **Primary** (RC3; [ADR-005](../adr/ADR-005-primary-region-us-east-1.md)). Data-residency sign-off required before prod cut-over.
+- `us-east-1` — **Primary** (RC3; [ADR-005](../adr/ADR-005-primary-region-us-east-1.md)). Data-residency sign-off granted 2026-12-03.
 - `ca-central-1` — Approved secondary / DR target; residency region for PIPEDA-scoped data.
 
 SCP `restrict-regions` blocks all other regions. The API rejects any other `region` with HTTP 422.
