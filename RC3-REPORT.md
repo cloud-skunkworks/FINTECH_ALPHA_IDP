@@ -36,7 +36,6 @@ The IDP was refactored to current AWS CDK v2 and EKS practice, and to `us-east-1
 
 **Still open:**
 
-- Retrospective CODEOWNERS review of the merged commit (it went to `main` without a PR).
 - **Before the first prod deploy, the Security Owner must sign off on ADR-005 (region / PIPEDA residency).**
 
 ## 2. Architecture findings (before → after)
@@ -206,7 +205,7 @@ pip install 'moto[server]==5.2.3' && scripts/local-smoke/run.sh
 | Committed to `claude/busy-franklin-2zro8x` | Done (`447bac3`) |
 | Pushed to `main` (fast-forward from `f18eacd`), on explicit request from the repo owner | Done, 2026-12-03 |
 | CI on `main`: Policy Check, Service Deploy tests | Pass; CDK Deploy and AWS deploy jobs skipped (demo mode) |
-| Retrospective CODEOWNERS review | **Pending** |
+| Repository owner approval of all RC3 changes (`447bac3`, `d8f8f97`) | **Granted, 2026-12-03** |
 | ADR-005 Security sign-off before first prod deploy | **Pending** |
 
 | Role | Name | Decision | Date |
