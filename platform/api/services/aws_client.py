@@ -8,16 +8,34 @@ All AWS interactions go through this class. Uses boto3 with the ECS task role
 import asyncio
 import os
 from datetime import datetime, timezone
+from functools import lru_cache
 from typing import Any
 
 import boto3
 import structlog
+from botocore.config import Config
 from botocore.exceptions import ClientError
 
 log = structlog.get_logger(__name__)
 
-_REGION = os.environ.get("AWS_REGION", "ca-central-1")
+# Region resolution follows the AWS SDK convention; us-east-1 is the platform's primary region.
+REGION = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION") or "us-east-1"
+_REGION = REGION  # backward-compatible alias
 _JOB_TABLE = os.environ.get("JOB_TABLE_NAME", "idp-provision-jobs")
+
+# Resiliency defaults for every AWS call: adaptive client-side rate limiting + bounded retries,
+# and explicit timeouts so a slow dependency cannot pin request workers indefinitely.
+BOTO_CONFIG = Config(
+    retries={"mode": "adaptive", "max_attempts": 5},
+    connect_timeout=3,
+    read_timeout=10,
+    max_pool_connections=50,
+)
+
+
+def make_client(service: str):
+    """Create a boto3 client with the platform's region and resiliency config."""
+    return boto3.client(service, region_name=REGION, config=BOTO_CONFIG)
 
 
 class AWSClientFactory:
@@ -37,25 +55,25 @@ class AWSClientFactory:
     @property
     def ddb(self):
         if self._ddb is None:
-            self._ddb = boto3.client("dynamodb", region_name=_REGION)
+            self._ddb = make_client("dynamodb")
         return self._ddb
 
     @property
     def sts(self):
         if self._sts is None:
-            self._sts = boto3.client("sts", region_name=_REGION)
+            self._sts = make_client("sts")
         return self._sts
 
     @property
     def ecr(self):
         if self._ecr is None:
-            self._ecr = boto3.client("ecr", region_name=_REGION)
+            self._ecr = make_client("ecr")
         return self._ecr
 
     @property
     def codebuild(self):
         if self._codebuild is None:
-            self._codebuild = boto3.client("codebuild", region_name=_REGION)
+            self._codebuild = make_client("codebuild")
         return self._codebuild
 
     async def health_check(self) -> bool:
@@ -192,7 +210,7 @@ class AWSClientFactory:
     ) -> str:
         """Create ECR repository if it doesn't exist; return the repository URI."""
         account_id = await self.get_account_id()
-        uri = f"{account_id}.dkr.ecr.{_REGION}.amazonaws.com/{name}"
+        uri = f"{account_id}.dkr.ecr.{REGION}.amazonaws.com/{name}"
 
         try:
             await asyncio.to_thread(self.ecr.describe_repositories, repositoryNames=[name])
@@ -235,3 +253,13 @@ class AWSClientFactory:
         build_id = response["build"]["id"]
         log.info("aws.codebuild.started", project=project_name, build_id=build_id)
         return build_id
+
+
+@lru_cache(maxsize=1)
+def get_aws_factory() -> AWSClientFactory:
+    """FastAPI dependency: one factory (and one set of pooled boto3 clients) per process.
+
+    Replaces per-request ``Depends(AWSClientFactory)``, which rebuilt boto3 clients on every call.
+    boto3 clients are thread-safe, so sharing them across the threadpool is supported.
+    """
+    return AWSClientFactory()

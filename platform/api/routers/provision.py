@@ -3,6 +3,7 @@ Provisioning router — POST /v1/provision, DELETE /v1/provision/{provision_id}
 """
 
 import json
+import os
 import uuid
 from typing import Annotated
 
@@ -13,7 +14,7 @@ from opentelemetry import trace
 from ..auth.cognito import TokenPayload, require_scope
 from ..models.catalog import CatalogTemplate
 from ..models.provision import DestroyRequest, ProvisionRequest, ProvisionResponse
-from ..services.aws_client import AWSClientFactory
+from ..services.aws_client import AWSClientFactory, get_aws_factory
 from ..services.notify import notify_slack
 from .catalog import CATALOG
 
@@ -21,6 +22,10 @@ log = structlog.get_logger(__name__)
 tracer = trace.get_tracer(__name__)
 
 router = APIRouter(prefix="/v1", tags=["Provisioning"])
+
+# CodeBuild projects that run the CDK deploy/destroy pipelines (names injected by the CDK stack).
+CODEBUILD_DEPLOY_PROJECT = os.environ.get("CODEBUILD_DEPLOY_PROJECT", "idp-cdk-deploy")
+CODEBUILD_DESTROY_PROJECT = os.environ.get("CODEBUILD_DESTROY_PROJECT", "idp-cdk-destroy")
 
 
 def _validate_additional_params(template: CatalogTemplate, params: dict[str, str]) -> None:
@@ -64,7 +69,7 @@ async def provision(
     request: ProvisionRequest,
     background_tasks: BackgroundTasks,
     auth: Annotated[TokenPayload, Depends(require_scope("idp:provision"))],
-    aws: Annotated[AWSClientFactory, Depends()],
+    aws: Annotated[AWSClientFactory, Depends(get_aws_factory)],
 ) -> ProvisionResponse:
     template = CATALOG.get(request.template_id)
     if template is None:
@@ -184,7 +189,7 @@ async def _trigger_cdk_deployment(
         await aws.update_job_status(job_id=job_id, status="PLANNING")
 
         run_id = await aws.start_codebuild_run(
-            project_name="idp-cdk-deploy",
+            project_name=CODEBUILD_DEPLOY_PROJECT,
             environment_variables={
                 "JOB_ID": job_id,
                 "SERVICE_NAME": request.service_name,
@@ -219,7 +224,7 @@ async def destroy_provision(
     body: DestroyRequest,
     background_tasks: BackgroundTasks,
     auth: Annotated[TokenPayload, Depends(require_scope("idp:destroy"))],
-    aws: Annotated[AWSClientFactory, Depends()],
+    aws: Annotated[AWSClientFactory, Depends(get_aws_factory)],
 ) -> dict:
     if not body.confirm:
         raise HTTPException(
@@ -271,7 +276,7 @@ async def _trigger_cdk_destroy(
     try:
         await aws.update_job_status(job_id=provision_id, status="APPLYING")
         await aws.start_codebuild_run(
-            project_name="idp-cdk-destroy",
+            project_name=CODEBUILD_DESTROY_PROJECT,
             environment_variables={
                 "JOB_ID": provision_id,
                 "WORKSPACE_NAME": job["workspace_name"],

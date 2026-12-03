@@ -1,54 +1,88 @@
 name: Service Deploy
 
+# Platform API delivery: test -> build (immutable SHA tag) -> deploy DEV -> promote + deploy PROD.
+# Deploys go through CDK (`-c idp:apiImageTag=<sha>`) so CloudFormation remains the single source of
+# truth for the task definition; ECS rolling deployment + circuit breaker + 5xx deployment alarm
+# provide automatic rollback. Manual rollback = run this workflow with action=rollback and a
+# previously deployed image_tag (see docs/runbooks/rollback.md).
+
 on:
   push:
     branches: [main]
     paths:
       - 'platform/api/**'
-      - 'platform/backstage/**'
       - '.github/workflows/service-deploy.yml'
   workflow_dispatch:
     inputs:
-      service:
-        description: 'Service to deploy'
-        required: true
-        type: choice
-        options: [platform-api, backstage, all]
       environment:
         description: 'Target environment'
         required: true
         type: choice
-        options: [dev, uat, prod]
+        options: [dev, prod]
       action:
         description: 'Action'
         required: true
         type: choice
         options: [deploy, rollback]
       image_tag:
-        description: 'Image tag (for rollback — leave empty for latest)'
+        description: 'Image tag (git SHA) — required for rollback'
         required: false
         type: string
 
 permissions:
-  id-token: write   # Required: OIDC token issuance
+  id-token: write   # OIDC token issuance
   contents: read
+  security-events: write
+
+concurrency:
+  group: service-deploy-platform-api-${{ github.event.inputs.environment || 'main' }}
+  cancel-in-progress: false
 
 env:
-  AWS_REGION: ca-central-1
+  AWS_REGION: us-east-1
   PYTHON_VERSION: '3.12'
+  NODE_VERSION: '24'
+  CDK_VERSION: '2.1143.0'
+  IS_ROLLBACK: ${{ github.event.inputs.action == 'rollback' }}
 
 jobs:
-  # ── Build & Push Platform API ─────────────────────────────────────────────
+  # ── API Unit Tests ────────────────────────────────────────────────────────
+  test-platform-api:
+    name: Platform API Tests
+    runs-on: ubuntu-24.04
+    if: github.event.inputs.action != 'rollback'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: 'pip'
+          cache-dependency-path: platform/api/requirements-dev.txt
+
+      - name: Install dependencies
+        working-directory: platform/api
+        run: pip install -r requirements-dev.txt
+
+      - name: Run tests
+        working-directory: platform
+        run: python -m pytest -v --cov-report=xml -x
+
+      - name: Upload coverage
+        uses: codecov/codecov-action@v4
+        with:
+          files: platform/coverage.xml
+          flags: platform-api
+
+  # ── Build & Push (immutable SHA tag) ──────────────────────────────────────
   build-platform-api:
     name: Build Platform API
     runs-on: ubuntu-24.04
-    if: |
-      github.event_name == 'push' ||
-      github.event.inputs.service == 'platform-api' ||
-      github.event.inputs.service == 'all'
+    needs: test-platform-api
+    # Skip (instead of failing at OIDC) while AWS account variables are unset — demo mode.
+    if: vars.AWS_ACCOUNT_DEV != ''
     outputs:
-      image_tag: ${{ steps.meta.outputs.tags }}
-      image_digest: ${{ steps.build.outputs.digest }}
+      image_tag: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
 
@@ -71,7 +105,9 @@ jobs:
           tags: |
             type=sha,format=long,prefix=
             type=raw,value=latest,enable={{is_default_branch}}
-            type=semver,pattern={{version}}
+
+      - name: Set up QEMU (arm64 emulation)
+        uses: docker/setup-qemu-action@v3
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -85,12 +121,10 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           platforms: linux/arm64  # Graviton
+          provenance: mode=max
+          sbom: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
-          build-args: |
-            BUILD_DATE=${{ github.event.head_commit.timestamp }}
-            VCS_REF=${{ github.sha }}
-            VERSION=${{ github.ref_name }}
 
       - name: Run Trivy vulnerability scan
         uses: aquasecurity/trivy-action@v0.36.0  # pinned; bump deliberately
@@ -107,49 +141,33 @@ jobs:
         with:
           sarif_file: trivy-results.sarif
 
-  # ── API Unit Tests ────────────────────────────────────────────────────────
-  test-platform-api:
-    name: Platform API Tests
-    runs-on: ubuntu-24.04
-    if: |
-      github.event_name == 'push' ||
-      github.event.inputs.service == 'platform-api' ||
-      github.event.inputs.service == 'all'
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          cache: 'pip'
-
-      - name: Install dependencies
-        working-directory: platform/api
-        run: pip install -r requirements.txt
-
-      - name: Run tests
-        working-directory: platform
-        run: |
-          python -m pytest -v --cov-report=xml -x
-
-      - name: Upload coverage
-        uses: codecov/codecov-action@v4
-        with:
-          file: platform/coverage.xml
-          flags: platform-api
-
-  # ── Deploy Platform API to DEV ────────────────────────────────────────────
-  deploy-platform-api-dev:
+  # ── Deploy DEV ────────────────────────────────────────────────────────────
+  deploy-dev:
     name: Deploy Platform API → DEV
     runs-on: ubuntu-24.04
-    needs: [build-platform-api, test-platform-api]
+    needs: build-platform-api
     environment:
       name: dev
     if: |
-      github.event_name == 'push' ||
-      (github.event.inputs.service == 'platform-api' && github.event.inputs.environment == 'dev')
+      !cancelled() && !failure() && vars.AWS_ACCOUNT_DEV != '' &&
+      (github.event_name == 'push' || github.event.inputs.environment == 'dev')
     steps:
       - uses: actions/checkout@v4
+
+      - name: Resolve image tag
+        id: tag
+        run: |
+          TAG="${{ github.event.inputs.image_tag }}"
+          if [ "$IS_ROLLBACK" = "true" ] && [ -z "$TAG" ]; then
+            echo "::error::image_tag is required for rollback"; exit 1
+          fi
+          echo "tag=${TAG:-${{ github.sha }}}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: cdk/package-lock.json
 
       - name: Configure AWS credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@v4
@@ -158,91 +176,114 @@ jobs:
           role-session-name: Deploy-PlatformApi-dev-${{ github.run_id }}
           aws-region: ${{ env.AWS_REGION }}
 
-      - name: Deploy to ECS (rolling update — DEV)
+      - name: Verify image exists
         run: |
-          IMAGE_TAG="${{ github.sha }}"
-          aws ecs update-service \
-            --cluster idp-platform-dev \
-            --service idp-platform-api-dev \
-            --force-new-deployment \
-            --query 'service.serviceName' \
-            --output text
+          aws ecr describe-images --repository-name idp-platform-api-dev \
+            --image-ids imageTag=${{ steps.tag.outputs.tag }} --query 'imageDetails[0].imageDigest' --output text
 
-          # Wait for deployment to stabilise
-          aws ecs wait services-stable \
-            --cluster idp-platform-dev \
-            --services idp-platform-api-dev
+      - name: CDK deploy (task definition pinned to SHA)
+        working-directory: cdk
+        env:
+          CDK_ACCOUNT_DEV: ${{ vars.AWS_ACCOUNT_DEV }}
+        run: |
+          npm ci
+          npx cdk@${{ env.CDK_VERSION }} deploy IdpPlatformApiStack-dev --exclusively \
+            -c env=dev -c idp:apiImageTag=${{ steps.tag.outputs.tag }} $(../scripts/resolve-image-tags.sh dev --only backstage) \
+            --require-approval never
 
       - name: Smoke test (DEV)
-        run: |
-          # Wait for ALB to route to new tasks
-          sleep 10
-          HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
-            https://api.idp.dev.internal.example.com/healthz || echo "000")
-          echo "Health check status: $HTTP_STATUS"
-          [ "$HTTP_STATUS" = "200" ] || (echo "Smoke test FAILED" && exit 1)
+        run: ./scripts/smoke-test.sh --env dev --skip-k8s
 
-  # ── Deploy Platform API to PROD (CodeDeploy canary) ──────────────────────
-  deploy-platform-api-prod:
-    name: Deploy Platform API → PROD (Canary)
+  # ── Deploy PROD ───────────────────────────────────────────────────────────
+  deploy-prod:
+    name: Deploy Platform API → PROD
     runs-on: ubuntu-24.04
-    needs: deploy-platform-api-dev
+    needs: [build-platform-api, deploy-dev]
     environment:
-      name: prod
+      name: prod   # GitHub Environment with required reviewers
     if: |
-      (github.event_name == 'push' && needs.deploy-platform-api-dev.result == 'success') ||
-      (github.event.inputs.service == 'platform-api' && github.event.inputs.environment == 'prod')
+      !cancelled() && !failure() && vars.AWS_ACCOUNT_PROD != '' &&
+      ((github.event_name == 'push' && needs.deploy-dev.result == 'success') ||
+       github.event.inputs.environment == 'prod')
     steps:
       - uses: actions/checkout@v4
 
-      - name: Configure AWS credentials (OIDC)
+      - name: Resolve image tag
+        id: tag
+        run: |
+          TAG="${{ github.event.inputs.image_tag }}"
+          if [ "$IS_ROLLBACK" = "true" ] && [ -z "$TAG" ]; then
+            echo "::error::image_tag is required for rollback"; exit 1
+          fi
+          echo "tag=${TAG:-${{ github.sha }}}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: cdk/package-lock.json
+
+      - name: Set up Docker Buildx
+        if: env.IS_ROLLBACK != 'true'
+        uses: docker/setup-buildx-action@v3
+
+      # Cross-account promotion copies the full image (manifest + layers) by digest.
+      # (The previous `ecr put-image` of a bare manifest fails when layers are absent in prod.)
+      - name: Login to DEV registry
+        if: env.IS_ROLLBACK != 'true'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_DEV }}:role/github-actions-idp-deploy
+          role-session-name: Promote-src-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: ECR login (DEV)
+        if: env.IS_ROLLBACK != 'true'
+        id: ecr-dev
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Configure AWS credentials (PROD)
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_PROD }}:role/github-actions-idp-deploy
           role-session-name: Deploy-PlatformApi-prod-${{ github.run_id }}
           aws-region: ${{ env.AWS_REGION }}
+      - name: ECR login (PROD)
+        id: ecr-prod
+        uses: aws-actions/amazon-ecr-login@v2
 
       - name: Promote image to prod ECR
+        if: env.IS_ROLLBACK != 'true'
         run: |
-          # Re-tag the dev image for prod registry
-          MANIFEST=$(aws ecr batch-get-image \
-            --repository-name idp-platform-api-dev \
-            --image-ids imageTag=${{ github.sha }} \
-            --query 'images[0].imageManifest' \
-            --output text)
+          docker buildx imagetools create \
+            --tag ${{ steps.ecr-prod.outputs.registry }}/idp-platform-api-prod:${{ steps.tag.outputs.tag }} \
+            ${{ steps.ecr-dev.outputs.registry }}/idp-platform-api-dev:${{ steps.tag.outputs.tag }}
 
-          aws ecr put-image \
-            --repository-name idp-platform-api-prod \
-            --image-tag ${{ github.sha }} \
-            --image-manifest "$MANIFEST"
-
-      - name: Create CodeDeploy deployment (canary)
-        id: deploy
+      - name: Pre-deploy diff
+        working-directory: cdk
+        env:
+          CDK_ACCOUNT_PROD: ${{ vars.AWS_ACCOUNT_PROD }}
         run: |
-          DEPLOYMENT_ID=$(aws deploy create-deployment \
-            --application-name idp-platform-api \
-            --deployment-group-name idp-platform-api-prod \
-            --deployment-config-name CodeDeployDefault.ECSCanary10Percent5Minutes \
-            --description "GitHub Actions deploy SHA ${{ github.sha }}" \
-            --revision '{"revisionType":"AppSpecContent","appSpecContent":{"content":"{\"version\":0,\"Resources\":[{\"TargetService\":{\"Type\":\"AWS::ECS::Service\",\"Properties\":{\"TaskDefinition\":\"<TASK_DEF_ARN>\",\"LoadBalancerInfo\":{\"ContainerName\":\"idp-platform-api\",\"ContainerPort\":8000}}}}]}"}}' \
-            --query 'deploymentId' \
-            --output text)
-          echo "deployment_id=$DEPLOYMENT_ID" >> $GITHUB_OUTPUT
-          echo "CodeDeploy deployment started: $DEPLOYMENT_ID"
+          npm ci
+          npx cdk@${{ env.CDK_VERSION }} diff IdpPlatformApiStack-prod --exclusively \
+            -c env=prod -c idp:apiImageTag=${{ steps.tag.outputs.tag }}
 
-      - name: Wait for canary (10% traffic — 5 min bake time)
+      - name: CDK deploy (rolling, circuit breaker + 5xx deployment alarm)
+        working-directory: cdk
+        env:
+          CDK_ACCOUNT_PROD: ${{ vars.AWS_ACCOUNT_PROD }}
         run: |
-          echo "Waiting for canary traffic shift to complete..."
-          aws deploy wait deployment-successful \
-            --deployment-id ${{ steps.deploy.outputs.deployment_id }}
+          npx cdk@${{ env.CDK_VERSION }} deploy IdpPlatformApiStack-prod --exclusively \
+            -c env=prod -c idp:apiImageTag=${{ steps.tag.outputs.tag }} \
+            --require-approval never
+
+      - name: Smoke test (PROD)
+        run: ./scripts/smoke-test.sh --env prod --skip-k8s
 
       - name: Notify Slack
         if: always()
-        uses: slackapi/slack-github-action@v1
+        uses: slackapi/slack-github-action@v2
         with:
+          webhook: ${{ secrets.SLACK_PLATFORM_WEBHOOK }}
+          webhook-type: incoming-webhook
           payload: |
-            {
-              "text": "${{ job.status == 'success' && '✅' || '❌' }} Platform API deployed to PROD | SHA: ${{ github.sha }} | Deployment: ${{ steps.deploy.outputs.deployment_id }}"
-            }
-        env:
-          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_PLATFORM_WEBHOOK }}
+            text: "${{ job.status == 'success' && '✅' || '❌' }} Platform API ${{ github.event.inputs.action || 'deploy' }} to PROD | tag: ${{ steps.tag.outputs.tag }} | run: ${{ github.run_id }}"

@@ -32,6 +32,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && apt-get clean
 
+# Worker count: uvicorn reads WEB_CONCURRENCY. The ECS task definition overrides it per
+# environment (~2 per vCPU); 2 is a safe default for local runs.
+ENV WEB_CONCURRENCY=2 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
 # Non-root user (matches ECS task user: '1000')
 RUN groupadd -r -g 1000 idp && useradd -r -u 1000 -g idp -s /sbin/nologin idp
 
@@ -52,11 +58,11 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD curl -f http://localhost:8000/healthz || exit 1
 
-# 4 workers for ARM64/Graviton — tune based on vCPU allocation
+# Worker count from WEB_CONCURRENCY (see above). Graceful shutdown matches the ECS stopTimeout.
 CMD ["uvicorn", "api.main:app", \
      "--host", "0.0.0.0", \
      "--port", "8000", \
-     "--workers", "4", \
+     "--timeout-graceful-shutdown", "25", \
      "--log-level", "info", \
      "--access-log", \
      "--proxy-headers", \

@@ -67,10 +67,10 @@ class ProvisionRequest(BaseModel):
         examples=["CC-1001", "CC-2345"],
     )
     region: str = Field(
-        default="ca-central-1",
+        default="us-east-1",
         description=(
             "Target AWS region. Must be in the approved region list "
-            "(ca-central-1 or us-east-1). SCP enforced."
+            "(us-east-1 primary; ca-central-1 retained for existing workloads). SCP enforced."
         ),
     )
     additional_params: dict[str, str] = Field(
@@ -94,9 +94,9 @@ class ProvisionRequest(BaseModel):
     @field_validator("region")
     @classmethod
     def validate_region(cls, v: str) -> str:
-        allowed = {"ca-central-1", "us-east-1"}
+        allowed = ("us-east-1", "ca-central-1")
         if v not in allowed:
-            raise ValueError(f"region must be one of {allowed}. Other regions are blocked by SCP.")
+            raise ValueError(f"region must be one of {list(allowed)}. Other regions are blocked by SCP.")
         return v
 
     @field_validator("service_name")

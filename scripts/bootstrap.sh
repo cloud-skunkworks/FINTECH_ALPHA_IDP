@@ -86,7 +86,7 @@ command -v kubectl >/dev/null || { echo "kubectl not found"; exit 1; }
 command -v helm >/dev/null || { echo "helm not found"; exit 1; }
 
 AWS_ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
-AWS_REGION="${AWS_REGION:-ca-central-1}"
+AWS_REGION="${AWS_REGION:-us-east-1}"
 
 log "Account: $AWS_ACCOUNT | Region: $AWS_REGION | Env: $ENV"
 
@@ -107,6 +107,9 @@ run bash -c "cd cdk && npm ci"
 log "Deploying Network Stack..."
 run bash -c "cd cdk && cdk deploy IdpNetworkStack-${ENV} -c env=${ENV} --require-approval never"
 
+log "Deploying Alerting Stack..."
+run bash -c "cd cdk && cdk deploy IdpAlertingStack-${ENV} -c env=${ENV} --require-approval never"
+
 log "Deploying Compute (EKS) Stack..."
 run bash -c "cd cdk && cdk deploy IdpEksStack-${ENV} -c env=${ENV} --require-approval never"
 
@@ -124,6 +127,20 @@ if [[ "$SKIP_K8S" == "false" ]]; then
   log "Applying RBAC..."
   run kubectl apply -f k8s/rbac/
 fi
+
+# ── Deploy Platform Services ───────────────────────────────────────────────
+# Before Helm: the OTel Collector install below needs the AMP endpoint and IRSA role ARN
+# exported by IdpObservabilityStack.
+log "Deploying Platform API Stack..."
+run bash -c "cd cdk && cdk deploy IdpPlatformApiStack-${ENV} -c env=${ENV} --require-approval never"
+
+log "Deploying Backstage Stack..."
+run bash -c "cd cdk && cdk deploy IdpBackstageStack-${ENV} -c env=${ENV} --require-approval never"
+
+# Observability references the Platform API ALB and job table, so it deploys last.
+log "Deploying Observability Stack..."
+run bash -c "cd cdk && cdk deploy IdpObservabilityStack-${ENV} -c env=${ENV} --require-approval never"
+
 
 # ── Install Helm Charts ────────────────────────────────────────────────────
 if [[ "$SKIP_HELM" == "false" ]]; then
@@ -182,16 +199,6 @@ if [[ "$SKIP_HELM" == "false" ]]; then
     log "WARN: AMP endpoint not found — skipping OTel Collector install. Run after deploying ObservabilityStack."
   fi
 fi
-
-# ── Deploy Platform Services ───────────────────────────────────────────────
-log "Deploying Observability Stack..."
-run bash -c "cd cdk && cdk deploy IdpObservabilityStack-${ENV} -c env=${ENV} --require-approval never"
-
-log "Deploying Platform API Stack..."
-run bash -c "cd cdk && cdk deploy IdpPlatformApiStack-${ENV} -c env=${ENV} --require-approval never"
-
-log "Deploying Backstage Stack..."
-run bash -c "cd cdk && cdk deploy IdpBackstageStack-${ENV} -c env=${ENV} --require-approval never"
 
 log "Bootstrap complete for environment: $ENV"
 log "Next steps:"

@@ -219,7 +219,7 @@ Every layer has defence-in-depth:
 
 | Layer | What | How |
 |---|---|---|
-| **Account** | Region restriction | SCP: only `ca-central-1` + `us-east-1` |
+| **Account** | Region restriction | SCP: only `us-east-1` (primary) + `ca-central-1` |
 | **Account** | No root usage | SCP: deny all root API calls |
 | **Account** | IMDSv2 enforced | SCP: deny EC2 launch without `HttpTokens=required` |
 | **Network** | No direct internet for workloads | All compute in private subnets |
@@ -498,6 +498,20 @@ The Platform API gets:
 | [ADR-001](docs/adr/ADR-001-irsa-over-node-roles.md) | IRSA over node instance roles for pod identity | Accepted |
 | [ADR-002](docs/adr/ADR-002-aws-cdk-infrastructure.md) | AWS CDK (TypeScript) for all IaC | Accepted |
 | [ADR-003](docs/adr/ADR-003-oidc-github-actions.md) | OIDC federated identity for GitHub Actions | Accepted |
+| [ADR-004](docs/adr/ADR-004-eks-access-al2023-pod-identity.md) | EKS access entries, AL2023 nodes, Pod Identity, eks-v2 path | Proposed |
+| [ADR-005](docs/adr/ADR-005-primary-region-us-east-1.md) | Primary region us-east-1, ca-central-1 recovery | Proposed — needs Security sign-off |
+
+## Documentation Index
+
+| Document | Audience | Owner |
+|---|---|---|
+| [Architecture overview (TOGAF)](docs/architecture/overview.md) | All | Technical |
+| [Ownership & RACI](docs/governance/OWNERSHIP.md) | All | Platform |
+| [Developer quickstart](docs/onboarding/QUICKSTART.md) | Service teams | Platform |
+| [Deployment](docs/runbooks/deployment.md) · [Rollback](docs/runbooks/rollback.md) | Engineers | Technical / Operations |
+| [Monitoring](docs/runbooks/monitoring.md) · [Troubleshooting](docs/runbooks/troubleshooting.md) | On-call | Operations |
+| [Disaster recovery](docs/runbooks/disaster-recovery.md) | On-call, leads | Operations / Platform |
+| [RC3 refactor report](docs/release/REFACTOR-REPORT-RC3.md) | Approvers | Technical |
 
 New architectural decisions must be recorded as ADRs in `docs/adr/` before implementation. See the [ADR template](docs/adr/ADR-001-irsa-over-node-roles.md) for the format.
 

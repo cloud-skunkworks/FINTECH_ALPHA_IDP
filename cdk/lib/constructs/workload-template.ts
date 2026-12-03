@@ -16,6 +16,8 @@ import * as eks from 'aws-cdk-lib/aws-eks';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
+import * as cwActions from 'aws-cdk-lib/aws-cloudwatch-actions';
+import * as sns from 'aws-cdk-lib/aws-sns';
 import { Construct } from 'constructs';
 import { IrsaRole } from './irsa-role';
 
@@ -44,6 +46,8 @@ export interface WorkloadTemplateProps {
   iamPolicies?: iam.PolicyStatement[];
   minReplicas?: number;
   maxReplicas?: number;
+  /** Optional alert topic for the workload's alarms (IdpAlertingStack). */
+  alarmTopic?: sns.ITopic;
 }
 
 export class WorkloadTemplate extends Construct {
@@ -65,6 +69,7 @@ export class WorkloadTemplate extends Construct {
       iamPolicies = [],
       minReplicas = 1,
       maxReplicas = 10,
+      alarmTopic,
     } = props;
 
     this.namespace = serviceName;
@@ -98,20 +103,11 @@ export class WorkloadTemplate extends Construct {
     // Allow the workload to pull its own image and write to its own CloudWatch namespace.
     this.ecrRepository.grantPull(this.irsaRole.role);
 
+    // Metrics: restricted to the workload's own namespace (prevents cross-service metric pollution).
     this.irsaRole.addToPolicy(new iam.PolicyStatement({
-      effect: iam.Effect.ALLOW,
-      actions: [
-        'cloudwatch:PutMetricData',
-        'logs:CreateLogStream',
-        'logs:PutLogEvents',
-      ],
-      resources: ['*'],
-      // Restrict metric writes to the workload's own namespace — prevents cross-service metric pollution.
-      conditions: {
-        StringEquals: {
-          'cloudwatch:namespace': `IDP/${serviceName}`,
-        },
-      },
+      actions: ['cloudwatch:PutMetricData'],
+      resources: ['*'], // PutMetricData has no resource-level permissions; scoped by condition
+      conditions: { StringEquals: { 'cloudwatch:namespace': `IDP/${serviceName}` } },
     }));
 
     // Pod Security Admission = restricted enforces:
@@ -163,9 +159,13 @@ export class WorkloadTemplate extends Construct {
       removalPolicy: isProd ? cdk.RemovalPolicy.RETAIN : cdk.RemovalPolicy.DESTROY,
     });
 
+    // Logs: scoped to the workload's own log group. (Previously these actions sat under the
+    // cloudwatch:namespace condition, which Logs never supplies, so log writes were always denied.)
+    this.logGroup.grantWrite(this.irsaRole.role);
+
     // Memory alarm: if the pod uses > 80% of its limit for 3 consecutive 5-minute periods,
     // PagerDuty is alerted. The Ops Agent also receives this alarm for automated triage.
-    new cloudwatch.Alarm(this, 'MemoryAlarm', {
+    const memoryAlarm = new cloudwatch.Alarm(this, 'MemoryAlarm', {
       alarmName: `${serviceName}-${environment}-memory-high`,
       metric: new cloudwatch.Metric({
         namespace: 'ContainerInsights',
@@ -182,6 +182,7 @@ export class WorkloadTemplate extends Construct {
       alarmDescription: `Memory utilisation > 80% for ${serviceName} in ${environment}`,
       treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
     });
+    if (alarmTopic) memoryAlarm.addAlarmAction(new cwActions.SnsAction(alarmTopic));
 
     new cdk.CfnOutput(this, 'EcrUri', {
       value: this.ecrRepository.repositoryUri,

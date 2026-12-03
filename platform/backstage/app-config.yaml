@@ -86,5 +86,5 @@ kubernetes:
         - url: ${EKS_CLUSTER_ENDPOINT}
           name: idp-eks-prod
           authProvider: aws
-          awsRegion: ca-central-1
+          awsRegion: us-east-1
           caData: ${EKS_CA_DATA}

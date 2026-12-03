@@ -1,3 +1,28 @@
+# RC3 Smoke Test Report
+
+**Date:** 2026-12-02
+**Branch:** `claude/busy-franklin-2zro8x` (uncommitted)
+**Region:** `us-east-1`
+
+Full expected-vs-actual table: [REFACTOR-REPORT-RC3.md §6](REFACTOR-REPORT-RC3.md#6-test-results--expected-vs-actual).
+
+| Area | Check | Result |
+|------|-------|--------|
+| Deployment | Synth of dev, uat and prod, plus cfn-lint on 18 templates | 0 errors. No stateful replacement. |
+| Health | `smoke-test.sh` against uvicorn + moto (positive) | `/healthz` 200, `/readyz` 200, exit 0 |
+| Health | Negative case: job table deleted | `/readyz` 503, exit 1 |
+| Core workflow | `scripts/local-smoke/workflow.py` | 12/12 PASS |
+| Concurrency | 50 parallel provision requests | 50 × 202, 0 5xx, all persisted |
+| CDK | jest | 40/40 |
+| API | pytest | 106 passed, 99.81% coverage |
+
+**Not exercised:**
+- OPA: the binary download was blocked.
+- Docker build.
+- Real AWS deploy.
+
+---
+
 # RC2 Consolidated Smoke Test Report
 
 Date: 2026-10-01 · Branch: `claude/practical-clarke-ETxP2`

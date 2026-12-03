@@ -26,7 +26,7 @@ REQUIRE_K8S=false
 API_URL=""
 MAX_TIME="${SMOKE_MAX_TIME:-10}"
 RETRIES="${SMOKE_RETRIES:-3}"
-AWS_REGION="${AWS_REGION:-ca-central-1}"
+AWS_REGION="${AWS_REGION:-us-east-1}"
 # Namespaces whose pods must be healthy (space separated); override via env.
 K8S_NAMESPACES="${SMOKE_K8S_NAMESPACES:-platform monitoring gatekeeper-system}"
 

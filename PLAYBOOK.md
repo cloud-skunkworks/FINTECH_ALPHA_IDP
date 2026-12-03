@@ -79,7 +79,7 @@ Platform engineers authenticate via AWS IAM Identity Center (SSO). No IAM access
 # Configure SSO profile (one-time)
 aws configure sso
 # SSO Start URL: https://your-org.awsapps.com/start
-# SSO Region: ca-central-1
+# SSO Region: us-east-1
 # Profile name: idp-platform-dev (or uat, prod)
 
 # Authenticate (daily — tokens expire after 8 hours)
@@ -98,7 +98,7 @@ export AWS_PROFILE=idp-platform-dev
 # Update kubeconfig after SSO login
 aws eks update-kubeconfig \
   --name idp-eks-dev \
-  --region ca-central-1 \
+  --region us-east-1 \
   --profile idp-platform-dev
 
 # Verify
@@ -107,7 +107,7 @@ kubectl get pods -n idp-platform
 
 # Switch context (if managing multiple clusters)
 kubectl config get-contexts
-kubectl config use-context arn:aws:eks:ca-central-1:<account>:cluster/idp-eks-prod
+kubectl config use-context arn:aws:eks:us-east-1:<account>:cluster/idp-eks-prod
 ```
 
 ### GitHub Access
@@ -141,7 +141,7 @@ Before running bootstrap:
 ```bash
 export ENV=dev   # or uat, prod
 export AWS_PROFILE=idp-platform-${ENV}
-export AWS_REGION=ca-central-1
+export AWS_REGION=us-east-1
 
 aws sso login --profile $AWS_PROFILE
 aws sts get-caller-identity
@@ -513,7 +513,7 @@ BACKSTAGE_ECR=$(aws cloudformation describe-stacks \
   --output text)
 
 # Build and push
-aws ecr get-login-password --region ca-central-1 | \
+aws ecr get-login-password --region us-east-1 | \
   docker login --username AWS --password-stdin ${BACKSTAGE_ECR}
 
 cd platform/backstage
@@ -577,7 +577,7 @@ JOB=$(curl -s -X POST \
     \"size\": \"${SIZE}\",
     \"owner_team\": \"${OWNER_TEAM}\",
     \"cost_centre\": \"${COST_CENTRE}\",
-    \"region\": \"ca-central-1\"
+    \"region\": \"us-east-1\"
   }")
 
 JOB_ID=$(echo $JOB | jq -r '.job_id')
@@ -885,7 +885,7 @@ aws eks describe-cluster \
   --output table
 
 # Update local kubeconfig
-aws eks update-kubeconfig --name idp-eks-prod --region ca-central-1
+aws eks update-kubeconfig --name idp-eks-prod --region us-east-1
 
 # Check node health
 kubectl get nodes -o wide
@@ -895,7 +895,7 @@ kubectl describe node <node-name>  # for a specific node with issues
 ### Draining a Node (for maintenance)
 
 ```bash
-NODE_NAME="ip-10-0-1-45.ca-central-1.compute.internal"
+NODE_NAME="ip-10-0-1-45.us-east-1.compute.internal"
 
 # Cordon — prevent new pods scheduling on this node
 kubectl cordon ${NODE_NAME}

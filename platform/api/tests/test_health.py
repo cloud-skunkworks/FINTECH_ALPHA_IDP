@@ -20,13 +20,13 @@ def test_health_endpoints_need_no_auth(make_client):
 
 def test_readiness_ok(client):
     with mock_aws():
-        boto3.client("dynamodb", region_name="ca-central-1").create_table(
+        boto3.client("dynamodb", region_name="us-east-1").create_table(
             TableName="idp-provision-jobs-test",
             KeySchema=[{"AttributeName": "job_id", "KeyType": "HASH"}],
             AttributeDefinitions=[{"AttributeName": "job_id", "AttributeType": "S"}],
             BillingMode="PAY_PER_REQUEST",
         )
-        boto3.client("secretsmanager", region_name="ca-central-1").create_secret(
+        boto3.client("secretsmanager", region_name="us-east-1").create_secret(
             Name="/idp/test/platform-api", SecretString="x"
         )
         response = client.get("/readyz")

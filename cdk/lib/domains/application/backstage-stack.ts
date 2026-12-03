@@ -1,8 +1,14 @@
 // TOGAF: Application Architecture Domain — Developer Portal (Backstage)
+// Owner: Service (Developer Experience team). Security approves DB/secret/listener changes.
 // Owns the Backstage service catalog, its Aurora Postgres database, and GitHub App credentials.
 // Auditors: database encryption, deletion protection, and secrets references are defined here.
 
 import * as cdk from 'aws-cdk-lib';
+import * as acm from 'aws-cdk-lib/aws-certificatemanager';
+import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
+import * as cwActions from 'aws-cdk-lib/aws-cloudwatch-actions';
+import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
+import * as sns from 'aws-cdk-lib/aws-sns';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as ecr from 'aws-cdk-lib/aws-ecr';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
@@ -15,24 +21,29 @@ import { Construct } from 'constructs';
 export interface BackstageStackProps extends cdk.StackProps {
   environment: string;
   vpc: ec2.Vpc;
+  /** Alert topic (IdpAlertingStack). */
+  alarmTopic: sns.ITopic;
 }
 
 export class BackstageStack extends cdk.Stack {
   public readonly ecrRepository: ecr.Repository;
+  public readonly loadBalancer: elbv2.ApplicationLoadBalancer;
 
   constructor(scope: Construct, id: string, props: BackstageStackProps) {
     super(scope, id, props);
 
-    const { environment, vpc } = props;
+    const { environment, vpc, alarmTopic } = props;
     const isProd = environment === 'prod';
 
     this.ecrRepository = new ecr.Repository(this, 'BackstageRepo', {
       repositoryName: `idp-backstage-${environment}`,
       imageScanOnPush: true,
+      imageTagMutability: ecr.TagMutability.IMMUTABLE_WITH_EXCLUSION,
+      imageTagMutabilityExclusionFilters: [ecr.ImageTagMutabilityExclusionFilter.wildcard('latest')],
       removalPolicy: isProd ? cdk.RemovalPolicy.RETAIN : cdk.RemovalPolicy.DESTROY,
       lifecycleRules: [
-        { maxImageCount: 5, tagStatus: ecr.TagStatus.TAGGED, tagPrefixList: ['v'] },
         { maxImageAge: cdk.Duration.days(7), tagStatus: ecr.TagStatus.UNTAGGED },
+        { maxImageCount: 30, tagStatus: ecr.TagStatus.ANY },
       ],
     });
 
@@ -77,6 +88,10 @@ export class BackstageStack extends cdk.Stack {
         retention: isProd ? cdk.Duration.days(30) : cdk.Duration.days(1),
       },
       cloudwatchLogsExports: ['postgresql'],
+      // Query-level diagnostics (7-day free tier) and tag propagation to snapshots for DR audits.
+      enablePerformanceInsights: true,
+      copyTagsToSnapshot: true,
+      preferredMaintenanceWindow: 'sun:08:00-sun:09:00', // UTC — 03:00-04:00 US Eastern
       cloudwatchLogsRetention: isProd ? logs.RetentionDays.THREE_MONTHS : logs.RetentionDays.ONE_WEEK,
     });
 
@@ -93,6 +108,9 @@ export class BackstageStack extends cdk.Stack {
       vpc,
       containerInsightsV2: ecs.ContainerInsights.ENABLED,
     });
+
+    // Image tag: CI passes the immutable git SHA (`-c idp:backstageImageTag=<sha>`).
+    const imageTag = (this.node.tryGetContext('idp:backstageImageTag') as string | undefined) ?? 'latest';
 
     const taskRole = new iam.Role(this, 'TaskRole', {
       roleName: `idp-backstage-task-${environment}`,
@@ -127,7 +145,7 @@ export class BackstageStack extends cdk.Stack {
 
     taskDef.addContainer('Backstage', {
       containerName: 'backstage',
-      image: ecs.ContainerImage.fromEcrRepository(this.ecrRepository, 'latest'),
+      image: ecs.ContainerImage.fromEcrRepository(this.ecrRepository, imageTag),
       portMappings: [{ containerPort: 7007 }],
       logging: ecs.LogDrivers.awsLogs({ streamPrefix: 'backstage', logGroup }),
       environment: {
@@ -159,7 +177,7 @@ export class BackstageStack extends cdk.Stack {
     dbSg.addIngressRule(taskSg, ec2.Port.tcp(5432), 'Backstage task -> Aurora Postgres');
 
     // Without a service the task definition would never run.
-    new ecs.FargateService(this, 'BackstageService', {
+    const service = new ecs.FargateService(this, 'BackstageService', {
       serviceName: `idp-backstage-${environment}`,
       cluster: ecsCluster,
       taskDefinition: taskDef,
@@ -170,7 +188,55 @@ export class BackstageStack extends cdk.Stack {
       minHealthyPercent: 100,
       maxHealthyPercent: 200,
       circuitBreaker: { rollback: true },
+      healthCheckGracePeriod: cdk.Duration.seconds(60),
+      propagateTags: ecs.PropagatedTagSource.SERVICE,
+      enableECSManagedTags: true,
     });
+
+    // ── Internal ALB ─────────────────────────────────────────────────────────
+    // Previously the service had no load balancer and was unreachable. Internal only; HTTPS when
+    // `-c idp:backstageCertificateArn=...` is supplied (HTTP then redirects to HTTPS).
+    this.loadBalancer = new elbv2.ApplicationLoadBalancer(this, 'BackstageAlb', {
+      vpc,
+      internetFacing: false,
+      vpcSubnets: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
+      dropInvalidHeaderFields: true,
+      deletionProtection: isProd,
+    });
+    const certArn = this.node.tryGetContext('idp:backstageCertificateArn') as string | undefined;
+    if (!certArn && isProd) {
+      cdk.Annotations.of(this).addWarning('Backstage ALB has no HTTPS listener (set context idp:backstageCertificateArn).');
+    }
+    const listener = certArn
+      ? this.loadBalancer.addListener('Https', {
+          port: 443,
+          protocol: elbv2.ApplicationProtocol.HTTPS,
+          certificates: [acm.Certificate.fromCertificateArn(this, 'BackstageCert', certArn)],
+          sslPolicy: elbv2.SslPolicy.RECOMMENDED_TLS,
+        })
+      : this.loadBalancer.addListener('Http', { port: 80, protocol: elbv2.ApplicationProtocol.HTTP });
+    if (certArn) this.loadBalancer.addRedirect();
+
+    const targetGroup = listener.addTargets('Backstage', {
+      port: 7007,
+      protocol: elbv2.ApplicationProtocol.HTTP,
+      targets: [service.loadBalancerTarget({ containerName: 'backstage', containerPort: 7007 })],
+      healthCheck: { path: '/healthcheck', healthyHttpCodes: '200', interval: cdk.Duration.seconds(30) },
+      deregistrationDelay: cdk.Duration.seconds(30),
+    });
+
+    const unhealthy = new cloudwatch.Alarm(this, 'UnhealthyHostsAlarm', {
+      alarmName: `idp-backstage-unhealthy-hosts-${environment}`,
+      alarmDescription: 'Backstage target failing ALB health checks for 5 minutes',
+      metric: targetGroup.metrics.unhealthyHostCount({ period: cdk.Duration.minutes(1), statistic: 'Maximum' }),
+      threshold: 1,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+      evaluationPeriods: 5,
+      treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    });
+    unhealthy.addAlarmAction(new cwActions.SnsAction(alarmTopic));
+
+    new cdk.CfnOutput(this, 'BackstageAlbDns', { value: this.loadBalancer.loadBalancerDnsName });
 
     new cdk.CfnOutput(this, 'BackstageEcrUri', {
       value: this.ecrRepository.repositoryUri,

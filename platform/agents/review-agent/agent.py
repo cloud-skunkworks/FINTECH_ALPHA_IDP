@@ -11,6 +11,7 @@ Security constraints:
 """
 
 import json
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,7 +33,10 @@ def _get_client() -> anthropic.Anthropic:
     return _client
 
 SYSTEM_PROMPT = Path(__file__).parent / "prompts" / "review_plan.md"
-MODEL = "claude-sonnet-4-6"
+# Model is configuration, not code: override with IDP_AGENT_MODEL to roll a newer model out per
+# environment. Before switching to a Claude 5.x model, review its request-shape changes
+# (thinking/effort/sampling) — see docs/release/REFACTOR-REPORT-RC3.md, recommendation R-7.
+MODEL = os.environ.get("IDP_AGENT_MODEL", "claude-sonnet-4-6")
 
 
 @dataclass

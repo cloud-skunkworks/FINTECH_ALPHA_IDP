@@ -36,9 +36,12 @@ def _get_client() -> anthropic.Anthropic:
     return _client
 
 SYSTEM_PROMPT = Path(__file__).parent / "prompts" / "triage_alert.md"
-MODEL = "claude-sonnet-4-6"
+# Model is configuration, not code: override with IDP_AGENT_MODEL to roll a newer model out per
+# environment. Before switching to a Claude 5.x model, review its request-shape changes
+# (thinking/effort/sampling) — see docs/release/REFACTOR-REPORT-RC3.md, recommendation R-7.
+MODEL = os.environ.get("IDP_AGENT_MODEL", "claude-sonnet-4-6")
 
-_REGION = os.environ.get("AWS_REGION", "ca-central-1")
+_REGION = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION") or "us-east-1"
 
 
 @dataclass

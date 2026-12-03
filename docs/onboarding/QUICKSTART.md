@@ -70,7 +70,7 @@ After the PR merges, CDK deploys your infrastructure. You'll receive a Slack not
 **What gets created:**
 - Kubernetes namespace: `payments-api`
 - IRSA IAM role: `arn:aws:iam::<account>:role/irsa-payments-api-dev`
-- ECR repository: `<account>.dkr.ecr.ca-central-1.amazonaws.com/payments-api-dev`
+- ECR repository: `<account>.dkr.ecr.us-east-1.amazonaws.com/payments-api-dev`
 - CloudWatch Log Group: `/idp/workloads/dev/payments-api`
 - Kubernetes ServiceAccount (with IRSA annotation pre-configured)
 
@@ -82,20 +82,20 @@ Once provisioning is complete:
 
 ```bash
 # 1. Authenticate to ECR
-aws ecr get-login-password --region ca-central-1 | \
+aws ecr get-login-password --region us-east-1 | \
   docker login --username AWS --password-stdin \
-  <account>.dkr.ecr.ca-central-1.amazonaws.com
+  <account>.dkr.ecr.us-east-1.amazonaws.com
 
 # 2. Build and push your image
 docker build -t payments-api:latest .
 docker tag payments-api:latest \
-  <account>.dkr.ecr.ca-central-1.amazonaws.com/payments-api-dev:latest
-docker push <account>.dkr.ecr.ca-central-1.amazonaws.com/payments-api-dev:latest
+  <account>.dkr.ecr.us-east-1.amazonaws.com/payments-api-dev:$(git rev-parse HEAD)
+docker push <account>.dkr.ecr.us-east-1.amazonaws.com/payments-api-dev:$(git rev-parse HEAD)
 
 # 3. Create a Kubernetes Deployment
 # (Your ServiceAccount and namespace are already provisioned)
 kubectl create deployment payments-api \
-  --image=<account>.dkr.ecr.ca-central-1.amazonaws.com/payments-api-dev:latest \
+  --image=<account>.dkr.ecr.us-east-1.amazonaws.com/payments-api-dev:$(git rev-parse HEAD) \
   --namespace=payments-api \
   --replicas=1
 ```
@@ -126,7 +126,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: payments-api
-          image: <account>.dkr.ecr.ca-central-1.amazonaws.com/payments-api-dev:latest
+          image: <account>.dkr.ecr.us-east-1.amazonaws.com/payments-api-dev:$(git rev-parse HEAD)
           ports:
             - containerPort: 8080
           resources:
@@ -143,7 +143,7 @@ spec:
             readOnlyRootFilesystem: true
           env:
             - name: AWS_REGION
-              value: ca-central-1
+              value: us-east-1
 ```
 
 ---
@@ -164,8 +164,20 @@ A: Re-run the Backstage template with `environment: prod`. Prod requires a platf
 
 ---
 
+## Ownership — who to ask
+
+| Need | Owner role | Channel |
+|---|---|---|
+| Your service's code, image, alerts, on-call | **Service Owner** (your team) | your team channel |
+| Template, IRSA permission, CDK change | **Technical Owner** (platform-engineering) | `#platform-engineering` / issue label `irsa-permissions-request` |
+| Provisioning failure, outage, alert | **Operations Owner** (SRE on-call) | PagerDuty `idp-platform` |
+| Security exception, secret exposure, policy deny you think is wrong | **Security Owner** | `@security` (private) |
+| Roadmap, priorities, new template request | **Platform Owner** | `#platform-engineering` |
+
+Full RACI: [docs/governance/OWNERSHIP.md](../governance/OWNERSHIP.md).
+
 ## Getting Help
 
 - **Slack:** `#platform-engineering`
-- **Runbooks:** `docs/runbooks/`
+- **Runbooks:** [troubleshooting](../runbooks/troubleshooting.md), [deployment](../runbooks/deployment.md), [rollback](../runbooks/rollback.md), [monitoring](../runbooks/monitoring.md), [DR](../runbooks/disaster-recovery.md)
 - **On-call:** PagerDuty service `idp-platform` (for provisioning failures)

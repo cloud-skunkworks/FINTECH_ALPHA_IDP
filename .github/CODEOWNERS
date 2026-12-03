@@ -4,6 +4,7 @@
 
 # CDK infrastructure — require IaC + SRE review
 /cdk/                           @your-org/platform-engineering @your-org/sre
+/cdk/lib/domains/data/alerting-stack.ts  @your-org/sre @your-org/platform-engineering
 
 # Security policies — require security review
 /policy/                        @your-org/security @your-org/platform-engineering
@@ -25,3 +26,8 @@
 # Documentation
 /docs/adr/                      @your-org/platform-engineering
 /docs/runbooks/                 @your-org/platform-engineering @your-org/sre
+/docs/governance/               @your-org/platform-engineering @your-org/security
+/docs/release/                  @your-org/platform-engineering @your-org/sre
+
+# Scripts — deploy-time behaviour
+/scripts/                       @your-org/platform-engineering @your-org/sre

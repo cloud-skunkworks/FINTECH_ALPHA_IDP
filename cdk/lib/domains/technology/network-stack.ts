@@ -1,4 +1,5 @@
 // TOGAF: Technology Architecture Domain — Network Layer
+// Owner: Technical (Platform Engineering). Change approval: Security for any boundary change.
 // Provides the foundational VPC topology shared by all compute and application stacks.
 // Auditors: this file owns all network boundary controls (subnets, NAT, VPC endpoints, flow logs).
 
@@ -29,7 +30,7 @@ export class NetworkStack extends cdk.Stack {
     //   Isolated (/24 × 3 AZs) — RDS, ElastiCache; no internet route ever
     this.vpc = new ec2.Vpc(this, 'Vpc', {
       vpcName: `idp-vpc-${environment}`,
-      ipAddresses: ec2.IpAddresses.cidr('10.0.0.0/16'),
+      ipAddresses: ec2.IpAddresses.cidr(this.node.tryGetContext('idp:vpcCidr') ?? '10.0.0.0/16'),
       maxAzs: 3,
       // Prod: one NAT per AZ for high availability. Non-prod: one shared NAT to cut cost.
       natGateways: isProd ? 3 : 1,
@@ -73,48 +74,36 @@ export class NetworkStack extends cdk.Stack {
 
     // VPC Endpoints keep traffic on the AWS backbone — avoids NAT data charges and
     // prevents data from traversing the public internet.
+    const egressSubnets = { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS };
     this.vpc.addGatewayEndpoint('S3Endpoint', {
       service: ec2.GatewayVpcEndpointAwsService.S3,
-      subnets: [{ subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS }],
+      subnets: [egressSubnets],
+    });
+    // Job-state table for the Platform API (free gateway endpoint).
+    this.vpc.addGatewayEndpoint('DynamoDbEndpoint', {
+      service: ec2.GatewayVpcEndpointAwsService.DYNAMODB,
+      subnets: [egressSubnets],
     });
 
-    // ECR endpoints are required for EKS nodes in private subnets to pull images.
-    this.vpc.addInterfaceEndpoint('EcrApiEndpoint', {
-      service: ec2.InterfaceVpcEndpointAwsService.ECR,
-      privateDnsEnabled: true,
-      subnets: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
-    });
-
-    this.vpc.addInterfaceEndpoint('EcrDockerEndpoint', {
-      service: ec2.InterfaceVpcEndpointAwsService.ECR_DOCKER,
-      privateDnsEnabled: true,
-      subnets: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
-    });
-
-    // SSM enables ECS Exec and Parameter Store without public internet access.
-    this.vpc.addInterfaceEndpoint('SsmEndpoint', {
-      service: ec2.InterfaceVpcEndpointAwsService.SSM,
-      privateDnsEnabled: true,
-      subnets: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
-    });
-
-    this.vpc.addInterfaceEndpoint('SsmMessagesEndpoint', {
-      service: ec2.InterfaceVpcEndpointAwsService.SSM_MESSAGES,
-      privateDnsEnabled: true,
-      subnets: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
-    });
-
-    this.vpc.addInterfaceEndpoint('SecretsManagerEndpoint', {
-      service: ec2.InterfaceVpcEndpointAwsService.SECRETS_MANAGER,
-      privateDnsEnabled: true,
-      subnets: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
-    });
-
-    this.vpc.addInterfaceEndpoint('CloudWatchLogsEndpoint', {
-      service: ec2.InterfaceVpcEndpointAwsService.CLOUDWATCH_LOGS,
-      privateDnsEnabled: true,
-      subnets: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
-    });
+    // Interface endpoints. Logical IDs of the original six are unchanged so existing
+    // endpoints are not replaced. Each endpoint costs ~USD 7.30/AZ/month.
+    const interfaceEndpoints: Array<[string, ec2.InterfaceVpcEndpointAwsService]> = [
+      ['EcrApiEndpoint', ec2.InterfaceVpcEndpointAwsService.ECR],              // image pulls
+      ['EcrDockerEndpoint', ec2.InterfaceVpcEndpointAwsService.ECR_DOCKER],    // image layers
+      ['SsmEndpoint', ec2.InterfaceVpcEndpointAwsService.SSM],                 // Session Manager
+      ['SsmMessagesEndpoint', ec2.InterfaceVpcEndpointAwsService.SSM_MESSAGES],
+      ['SecretsManagerEndpoint', ec2.InterfaceVpcEndpointAwsService.SECRETS_MANAGER],
+      ['CloudWatchLogsEndpoint', ec2.InterfaceVpcEndpointAwsService.CLOUDWATCH_LOGS],
+      // Added in RC3:
+      ['StsEndpoint', ec2.InterfaceVpcEndpointAwsService.STS],                 // IRSA AssumeRoleWithWebIdentity
+      ['EksAuthEndpoint', ec2.InterfaceVpcEndpointAwsService.EKS_AUTH],        // EKS Pod Identity
+      ['KmsEndpoint', ec2.InterfaceVpcEndpointAwsService.KMS],                 // envelope encryption
+      ['CloudWatchMonitoringEndpoint', ec2.InterfaceVpcEndpointAwsService.CLOUDWATCH_MONITORING],
+      ['PrometheusWorkspacesEndpoint', ec2.InterfaceVpcEndpointAwsService.PROMETHEUS_WORKSPACES], // AMP remote-write
+    ];
+    for (const [id, service] of interfaceEndpoints) {
+      this.vpc.addInterfaceEndpoint(id, { service, privateDnsEnabled: true, subnets: egressSubnets });
+    }
 
     new cdk.CfnOutput(this, 'VpcId', {
       value: this.vpc.vpcId,

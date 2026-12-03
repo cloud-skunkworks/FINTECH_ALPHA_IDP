@@ -43,7 +43,7 @@ extraVolumeMounts:
 
 env:
   - name: AWS_REGION
-    value: "ca-central-1"
+    value: "us-east-1"
   - name: ENVIRONMENT
     valueFrom:
       fieldRef:

@@ -68,7 +68,7 @@ Then investigate the root cause (e.g. immutable property change, IAM permission 
 **Fix:**
 ```bash
 AWS_ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
-cdk bootstrap aws://${AWS_ACCOUNT}/ca-central-1
+cdk bootstrap aws://${AWS_ACCOUNT}/us-east-1
 ```
 
 ---

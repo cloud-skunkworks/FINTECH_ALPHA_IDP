@@ -9,7 +9,7 @@ from ..services import notify
 from .conftest import ORIGINAL_HEALTH_CHECK
 from ..services.aws_client import AWSClientFactory
 
-REGION = "ca-central-1"
+REGION = "us-east-1"
 JOB = dict(
     service_name="payments-api",
     environment="dev",
@@ -96,7 +96,7 @@ async def test_start_codebuild_run(aws):
     cb = boto3.client("codebuild", region_name=REGION)
     cb.create_project(
         name="idp-cdk-deploy",
-        source={"type": "CODECOMMIT", "location": "https://git-codecommit.ca-central-1.amazonaws.com/v1/repos/x"},
+        source={"type": "CODECOMMIT", "location": "https://git-codecommit.us-east-1.amazonaws.com/v1/repos/x"},
         artifacts={"type": "NO_ARTIFACTS"},
         environment={"type": "LINUX_CONTAINER", "image": "aws/codebuild/standard:7.0", "computeType": "BUILD_GENERAL1_SMALL"},
         serviceRole="arn:aws:iam::123456789012:role/cb",

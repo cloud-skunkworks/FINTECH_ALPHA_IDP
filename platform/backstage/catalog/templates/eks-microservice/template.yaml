@@ -63,8 +63,8 @@ spec:
         region:
           title: AWS Region
           type: string
-          enum: [ca-central-1, us-east-1]
-          default: ca-central-1
+          enum: [us-east-1, ca-central-1]
+          default: us-east-1
           description: "Approved regions only. Other regions are blocked by SCP."
 
   steps:

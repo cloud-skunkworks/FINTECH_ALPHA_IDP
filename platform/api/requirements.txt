@@ -1,4 +1,5 @@
-# IDP Platform API — Python 3.12
+# IDP Platform API — Python 3.12 — RUNTIME dependencies only (shipped in the container image).
+# Test/CI tooling lives in requirements-dev.txt so it never reaches production.
 # Pin all versions. Update by checking PyPI (pip index versions <pkg>); keep OTel
 # sdk/api/exporters at 1.N.x and instrumentation at the matching 0.(N+21)b0.
 
@@ -30,10 +31,3 @@ opentelemetry-instrumentation-httpx==0.66b0
 
 # Structured logging
 structlog==26.1.0
-
-# Testing (keep in main requirements so CI can install without separate file)
-pytest==9.1.1
-pytest-asyncio==1.4.0
-pytest-cov==7.1.0
-pytest-mock==3.16.0
-moto[dynamodb,ecr,sts,codebuild]==5.2.3

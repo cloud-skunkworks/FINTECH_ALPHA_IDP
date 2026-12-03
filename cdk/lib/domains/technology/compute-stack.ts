@@ -1,4 +1,5 @@
 // TOGAF: Technology Architecture Domain — Compute Layer
+// Owner: Technical (Platform Engineering + SRE). Security approves IAM/access-entry changes.
 // Owns the EKS cluster, node groups, managed add-ons, and cluster IAM roles.
 // Auditors: IAM roles for nodes and the cluster admin role are defined here.
 //           IRSA roles for individual workloads live in lib/constructs/irsa-role.ts.
@@ -58,6 +59,10 @@ export class ComputeStack extends cdk.Stack {
       vpc,
       vpcSubnets: [{ subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS }],
       mastersRole: this.clusterAdminRole,
+      // EKS access entries (IAM-native cluster auth) alongside the legacy aws-auth ConfigMap.
+      // One-way, in-place migration: CONFIG_MAP -> API_AND_CONFIG_MAP -> (future) API.
+      // Do NOT move to API until all aws-auth mappings are re-expressed as access entries.
+      authenticationMode: eks.AuthenticationMode.API_AND_CONFIG_MAP,
       defaultCapacity: 0, // All capacity managed by the node groups below
       // Prod: private API server only (kubectl requires VPN or bastion).
       // Non-prod: public+private for convenience during development.
@@ -95,9 +100,17 @@ export class ComputeStack extends cdk.Stack {
 
     // System node group runs kube-system workloads (CoreDNS, kube-proxy, OPA Gatekeeper).
     // Tainted so application pods cannot schedule here — keeps system components isolated.
-    const systemNodes = this.cluster.addNodegroupCapacity('SystemNodeGroup', {
-      nodegroupName: `system-${environment}`,
+    // AMI: Amazon Linux 2023. AL2 AMIs are not published for Kubernetes >= 1.33, and the CDK
+    // default inferred AL2_x86_64 — node groups could not launch on 1.36. Changing amiType forces
+    // node-group replacement, so the groups are renamed (*-al2023-*) to let CloudFormation create
+    // the new group before deleting the old one (blue/green node rotation; EKS drains old nodes).
+    const nodeAmi = eks.NodegroupAmiType.AL2023_X86_64_STANDARD;
+
+    const systemNodes = this.cluster.addNodegroupCapacity('SystemNodeGroupAl2023', {
+      nodegroupName: `system-al2023-${environment}`,
+      amiType: nodeAmi,
       instanceTypes: [new ec2.InstanceType('m7i.large')],
+      maxUnavailablePercentage: 33,
       minSize: isProd ? 3 : 1,
       desiredSize: isProd ? 3 : 1,
       maxSize: isProd ? 6 : 3,
@@ -116,21 +129,24 @@ export class ComputeStack extends cdk.Stack {
       tags: {
         Name: `idp-eks-system-${environment}`,
         Environment: environment,
-        CostCentre: 'CC-0001',
-        Owner: 'platform-engineering',
-        Project: 'idp-platform',
-      },
+              },
     });
 
     // Workload node group handles all developer-provisioned services.
     // Multiple instance types provide capacity flexibility; Spot in non-prod cuts cost.
-    const workloadNodes = this.cluster.addNodegroupCapacity('WorkloadNodeGroup', {
-      nodegroupName: `workload-${environment}`,
+    const workloadNodes = this.cluster.addNodegroupCapacity('WorkloadNodeGroupAl2023', {
+      nodegroupName: `workload-al2023-${environment}`,
+      amiType: nodeAmi,
+      // Same vCPU/memory shape across families so the scheduler sees uniform capacity;
+      // wider pools reduce Spot interruption and On-Demand ICE risk.
       instanceTypes: [
         new ec2.InstanceType('m7i.xlarge'),
-        new ec2.InstanceType('m7a.xlarge'), // AMD variant for capacity fallback
-        new ec2.InstanceType('m7i.2xlarge'), // Larger instances for burst capacity
+        new ec2.InstanceType('m7a.xlarge'),
+        new ec2.InstanceType('m6i.xlarge'),
+        new ec2.InstanceType('m6a.xlarge'),
       ],
+      // Rolling node updates replace at most a third of the group at a time.
+      maxUnavailablePercentage: 33,
       minSize: isProd ? 3 : 1,
       desiredSize: isProd ? 6 : 2,
       maxSize: isProd ? 50 : 10,
@@ -144,10 +160,7 @@ export class ComputeStack extends cdk.Stack {
       tags: {
         Name: `idp-eks-workload-${environment}`,
         Environment: environment,
-        CostCentre: 'CC-0001',
-        Owner: 'platform-engineering',
-        Project: 'idp-platform',
-      },
+              },
     });
 
     // Managed add-ons: EKS manages the lifecycle of these components.
@@ -189,6 +202,9 @@ export class ComputeStack extends cdk.Stack {
     addon('CoreDnsAddon', 'coredns');
     addon('KubeProxyAddon', 'kube-proxy');
     addon('EbsCsiAddon', 'aws-ebs-csi-driver', { serviceAccountRoleArn: ebsCsiRole.roleArn });
+    // EKS Pod Identity agent — the AWS-recommended successor to IRSA for new workloads.
+    // IRSA keeps working; see docs/adr/ADR-004 for the migration path.
+    addon('PodIdentityAgentAddon', 'eks-pod-identity-agent');
 
     // Platform namespace — IDP control-plane pods run here (OTel collector, Gatekeeper).
     this.cluster.addManifest('PlatformNamespace', {

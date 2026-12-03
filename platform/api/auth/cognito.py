@@ -26,7 +26,9 @@ class CognitoSettings:
     def __init__(self) -> None:
         self.user_pool_id: str = os.environ["COGNITO_USER_POOL_ID"]
         self.client_id: str = os.environ["COGNITO_CLIENT_ID"]
-        self.region: str = os.environ.get("AWS_REGION", "ca-central-1")
+        self.region: str = (
+            os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION") or "us-east-1"
+        )
 
     @property
     def jwks_uri(self) -> str:

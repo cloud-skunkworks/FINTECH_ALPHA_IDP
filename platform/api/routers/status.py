@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from ..auth.cognito import TokenPayload, require_scope
 from ..models.status import JobStatus
-from ..services.aws_client import AWSClientFactory
+from ..services.aws_client import AWSClientFactory, get_aws_factory
 
 log = structlog.get_logger(__name__)
 router = APIRouter(prefix="/v1", tags=["Status"])
@@ -26,7 +26,7 @@ router = APIRouter(prefix="/v1", tags=["Status"])
 async def get_job_status(
     job_id: str,
     auth: Annotated[TokenPayload, Depends(require_scope("idp:read"))],
-    aws: Annotated[AWSClientFactory, Depends()],
+    aws: Annotated[AWSClientFactory, Depends(get_aws_factory)],
 ) -> JobStatus:
     job = await aws.get_job(job_id)
     if not job:

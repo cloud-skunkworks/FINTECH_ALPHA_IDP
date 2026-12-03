@@ -1,5 +1,48 @@
 # Changelog
 
+## RC3 — 2026-12-02 (proposed, not yet merged)
+
+Full detail: [docs/release/REFACTOR-REPORT-RC3.md](docs/release/REFACTOR-REPORT-RC3.md).
+
+### Breaking / operational
+- Default region is now `us-east-1` (`CDK_REGION` overrides). Read ADR-005 before deploying prod.
+- EKS node groups are replaced by AL2023 groups (`*-al2023-<env>`), which means a full node rotation.
+- EKS `authenticationMode` is now `API_AND_CONFIG_MAP`. This change is one-way.
+- Image tags come from the `idp:apiImageTag` / `idp:backstageImageTag` context. `:latest` is no longer deployed.
+
+### Added
+- `IdpAlertingStack` (KMS-encrypted SNS).
+- Job table `TableV2` with PITR.
+- VPC endpoints: STS, EKS Auth, KMS, CloudWatch, AMP, DynamoDB.
+- Backstage internal ALB.
+- Alarms and an ECS deployment-alarm rollback.
+- Pod Identity agent.
+- `resolve-image-tags.sh` and the `scripts/local-smoke/` suite.
+- `requirements-dev.txt`.
+
+### Fixed
+- Workload log-write IAM denial.
+- Phantom SQS grant.
+- Prod deploy missing `-c env=prod`.
+- `bootstrap.sh` ordering.
+- Non-existent CodeDeploy step.
+- Workflow input injection.
+
+### Changed
+- Least-privilege IAM.
+- ECR immutable tags.
+- ALB hardening and optional HTTPS.
+- Adaptive boto3 retries with cached clients.
+- `WEB_CONCURRENCY` and graceful shutdown.
+- Slack action v2.
+- SBOM and provenance.
+
+### Docs
+- TOGAF architecture overview.
+- RACI (`docs/governance/OWNERSHIP.md`).
+- Runbooks: deployment, rollback, DR, monitoring, troubleshooting.
+- ADR-004 and ADR-005.
+
 ## RC2 — 2026-10-01
 
 Versions below were checked against registries where the proxy allowed; items marked "unverified" were left unchanged.

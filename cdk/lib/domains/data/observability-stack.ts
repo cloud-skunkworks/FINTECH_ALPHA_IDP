@@ -1,4 +1,5 @@
 // TOGAF: Information Architecture Domain — Data / Observability Layer
+// Owner: Operations (SRE). Security approves retention and collector IAM changes.
 // Owns Amazon Managed Prometheus, CloudWatch log groups, the OTel Collector IRSA role,
 // the long-term log archive bucket (prod), and the CloudWatch health dashboard.
 // Auditors: log retention periods, IRSA permissions for the collector, and PAN masking
@@ -23,6 +24,8 @@ export interface ObservabilityStackProps extends cdk.StackProps {
   oidcProviderArn: string;
   /** Platform API ALB, used for dashboard metrics. */
   apiLoadBalancer: elbv2.IApplicationLoadBalancer;
+  /** Platform API job-state table, used for dashboard metrics. */
+  jobTableName: string;
 }
 
 export class ObservabilityStack extends cdk.Stack {
@@ -32,7 +35,7 @@ export class ObservabilityStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props: ObservabilityStackProps) {
     super(scope, id, props);
 
-    const { environment, eksClusterName, oidcProviderArn, apiLoadBalancer } = props;
+    const { environment, oidcProviderArn, apiLoadBalancer, jobTableName } = props;
     const isProd = environment === 'prod';
 
     this.ampWorkspace = new amp.CfnWorkspace(this, 'AmpWorkspace', {
@@ -134,9 +137,10 @@ export class ObservabilityStack extends cdk.Stack {
         lifecycleRules: [
           {
             id: 'TransitionToIA',
+            noncurrentVersionExpiration: cdk.Duration.days(400),
             transitions: [
               { storageClass: s3.StorageClass.INFREQUENT_ACCESS, transitionAfter: cdk.Duration.days(30) },
-              { storageClass: s3.StorageClass.GLACIER, transitionAfter: cdk.Duration.days(90) },
+              { storageClass: s3.StorageClass.GLACIER_INSTANT_RETRIEVAL, transitionAfter: cdk.Duration.days(90) },
             ],
           },
         ],
@@ -176,6 +180,22 @@ export class ObservabilityStack extends cdk.Stack {
         title: 'Platform API — p99 Latency',
         width: 8,
         left: [apiLoadBalancer.metrics.targetResponseTime({ period: cdk.Duration.minutes(5), statistic: 'p99' })],
+      }),
+    );
+    const ddb = (metricName: string, statistic = 'Sum') => new cloudwatch.Metric({
+      namespace: 'AWS/DynamoDB', metricName, dimensionsMap: { TableName: jobTableName },
+      period: cdk.Duration.minutes(5), statistic,
+    });
+    dashboard.addWidgets(
+      new cloudwatch.GraphWidget({
+        title: 'Job table — consumed capacity',
+        width: 12,
+        left: [ddb('ConsumedReadCapacityUnits'), ddb('ConsumedWriteCapacityUnits')],
+      }),
+      new cloudwatch.GraphWidget({
+        title: 'Job table — throttles & system errors',
+        width: 12,
+        left: [ddb('ThrottledRequests'), ddb('SystemErrors')],
       }),
     );
 

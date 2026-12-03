@@ -18,7 +18,7 @@ Your task is to generate TypeScript CDK workspace configuration files for a prov
 
 4. **IRSA is always required** for EKS workloads — use the IrsaRole construct from `../../lib/constructs/irsa-role`. Never create inline trust policies.
 
-5. **Approved regions only** — `ca-central-1` and `us-east-1`. Do not generate code targeting other regions.
+5. **Approved regions only** — `us-east-1` (primary) and `ca-central-1`. Do not generate code targeting other regions.
 
 6. **No plaintext secrets** — use `secretsmanager.Secret.fromSecretNameV2()` for any secret references.
 

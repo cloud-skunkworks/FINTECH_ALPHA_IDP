@@ -13,9 +13,9 @@ os.environ["AWS_ACCESS_KEY_ID"] = "testing"
 os.environ["AWS_SECRET_ACCESS_KEY"] = "testing"
 os.environ["AWS_SECURITY_TOKEN"] = "testing"
 os.environ["AWS_SESSION_TOKEN"] = "testing"
-os.environ["AWS_DEFAULT_REGION"] = "ca-central-1"
+os.environ["AWS_DEFAULT_REGION"] = "us-east-1"
 os.environ["ENVIRONMENT"] = "test"
-os.environ["COGNITO_USER_POOL_ID"] = "ca-central-1_test123"
+os.environ["COGNITO_USER_POOL_ID"] = "us-east-1_test123"
 os.environ["COGNITO_CLIENT_ID"] = "test-client-id"
 os.environ["JWT_SECRET_KEY"] = "test-secret-key-minimum-32-chars-long"
 os.environ["JOB_TABLE_NAME"] = "idp-provision-jobs-test"
@@ -28,7 +28,7 @@ def aws_credentials():
         "aws_access_key_id": "testing",
         "aws_secret_access_key": "testing",
         "aws_session_token": "testing",
-        "region_name": "ca-central-1",
+        "region_name": "us-east-1",
     }
 
 
@@ -36,7 +36,7 @@ def aws_credentials():
 def mock_ddb_table(aws_credentials):
     """Create a mock DynamoDB table for testing."""
     with mock_aws():
-        ddb = boto3.client("dynamodb", region_name="ca-central-1")
+        ddb = boto3.client("dynamodb", region_name="us-east-1")
         ddb.create_table(
             TableName="idp-provision-jobs-test",
             KeySchema=[{"AttributeName": "job_id", "KeyType": "HASH"}],
@@ -55,7 +55,7 @@ def valid_provision_payload():
         "size": "sm",
         "owner_team": "payments-team",
         "cost_centre": "CC-1234",
-        "region": "ca-central-1",
+        "region": "us-east-1",
     }
 
 
@@ -76,7 +76,7 @@ from datetime import datetime, timezone  # noqa: E402
 
 from ..auth.cognito import TokenPayload, get_token_payload  # noqa: E402
 from ..main import app  # noqa: E402
-from ..services.aws_client import AWSClientFactory  # noqa: E402
+from ..services.aws_client import AWSClientFactory, get_aws_factory  # noqa: E402
 
 ALL_SCOPES = {"idp:provision", "idp:read", "idp:destroy"}
 
@@ -131,7 +131,7 @@ class MockAWSClientFactory(AWSClientFactory):
     async def ensure_ecr_repository(self, name, **kwargs):
         if self.fail_ecr:
             raise RuntimeError("ecr down")
-        return f"{self.account_id}.dkr.ecr.ca-central-1.amazonaws.com/{name}"
+        return f"{self.account_id}.dkr.ecr.us-east-1.amazonaws.com/{name}"
 
     async def start_codebuild_run(self, project_name, environment_variables):
         if self.fail_codebuild:
@@ -177,7 +177,7 @@ def make_client(mock_aws_factory):
 
     def _make(scopes=ALL_SCOPES):
         app.dependency_overrides.clear()
-        app.dependency_overrides[AWSClientFactory] = lambda: mock_aws_factory
+        app.dependency_overrides[get_aws_factory] = lambda: mock_aws_factory
         if scopes is not None:
             token = make_token(scopes)
             app.dependency_overrides[get_token_payload] = lambda: token

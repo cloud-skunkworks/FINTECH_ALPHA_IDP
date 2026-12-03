@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from ..auth import cognito
 from ..main import app
 
-ISSUER = "https://cognito-idp.ca-central-1.amazonaws.com/ca-central-1_test123"
+ISSUER = "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_test123"
 
 
 @pytest.fixture(scope="module")
